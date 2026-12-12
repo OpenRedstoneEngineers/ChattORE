@@ -294,7 +294,7 @@ private class BubbleCommand(
     fun showGlobalChat(sender: Player, bubble: Bubble, showGlobalChat: Boolean) {
         if (showGlobalChat) {
             messenger.excludedFromGlobalChat.remove(sender.uniqueId)
-        } else if (bubbleManager.getBubbleByPlayer(sender) != null) {
+        } else {
             messenger.excludedFromGlobalChat.add(sender.uniqueId)
         }
         sender.sendInfo(
