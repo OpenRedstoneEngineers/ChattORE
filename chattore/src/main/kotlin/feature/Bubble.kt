@@ -304,7 +304,7 @@ private class BubbleCommand(
     }
 
     @CommandAlias("shout")
-    @Description("Send a message to global chat when in a bubble")
+    @Description("Send a message to global chat when in this bubble")
     fun shout(sender: Player, message: String) {
         chatConfirmations.submit(sender, message) { sender ->
             val messageId = messenger.broadcastChatMessage(sender, message)
