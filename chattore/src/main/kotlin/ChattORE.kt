@@ -53,9 +53,9 @@ class ChattORE @Inject constructor(
             val messenger =
                 createMessenger(emojis, database, luckPerms, config.format, wiretap, userCache, messengerCache)
             val chatConfirmations = createChatConfirmations(ChatConfirmationConfig(config.regexes))
-            val bubbleManager = createBubbleFeature(messenger, chatConfirmations, config.format, userCache)
+            val bubbles = createBubbleFeature(messenger, chatConfirmations, config.format, userCache)
             createAliasFeature()
-            createChatFeature(messenger, chatConfirmations, bubbleManager, messengerCache)
+            createChatFeature(messenger, chatConfirmations, bubbles, messengerCache)
             createChattoreFeature()
             createDiscordFeature(messenger, emojis, config.discord, messengerCache)
             createFunCommandsFeature(chatConfirmations)

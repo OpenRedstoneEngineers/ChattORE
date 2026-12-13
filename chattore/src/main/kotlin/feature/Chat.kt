@@ -13,23 +13,23 @@ import org.openredstone.chattore.*
 fun PluginScope.createChatFeature(
     messenger: Messenger,
     confirmations: ChatConfirmations,
-    bubbleManager: BubbleManager,
+    bubbles: Bubbles,
     messengerCache: MessengerCache,
 ) {
-    registerListeners(ChatListener(confirmations, messenger, bubbleManager))
+    registerListeners(ChatListener(confirmations, messenger, bubbles))
     registerCommands(ChatReplyCommand(confirmations, messenger, messengerCache))
 }
 
 private class ChatListener(
     private val confirmations: ChatConfirmations,
     private val messenger: Messenger,
-    private val bubbleManager: BubbleManager,
+    private val bubbles: Bubbles,
 ) {
     @Subscribe
     fun onChatEvent(event: PlayerChatEvent) {
         val player = event.player
         val message = event.message
-        val bubble = bubbleManager.getBubbleByPlayer(player)
+        val bubble = bubbles.getBubbleByPlayer(player)
         if (bubble == null) {
             confirmations.submit(player, message) { player ->
                 messenger.broadcastChatMessage(player, message)
@@ -37,7 +37,7 @@ private class ChatListener(
             return
         }
         confirmations.submit(player, message) { player ->
-            if (bubbleManager.getBubbleByPlayer(player) != bubble) {
+            if (bubbles.getBubbleByPlayer(player) != bubble) {
                 player.sendError("You are no longer in the bubble you're trying to send a message to")
                 return@submit
             }
