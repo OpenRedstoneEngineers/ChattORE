@@ -278,7 +278,7 @@ class Bubbles(
     }
 
     @Subcommand("showglobalchat|sgc")
-    @Description("Control the visibility of global chat when in a bubble")
+    @Description("Control the visibility of global chat when in this bubble")
     fun showGlobalChat(sender: Player, bubble: Bubble, showGlobalChat: Boolean) {
         if (showGlobalChat) {
             messenger.excludedFromGlobalChat.remove(sender.uniqueId)
@@ -292,7 +292,7 @@ class Bubbles(
     }
 
     @CommandAlias("shout")
-    @Description("Send a message to global chat when in this bubble")
+    @Description("Send a message to global chat when in a bubble")
     fun shout(sender: Player, message: String) {
         chatConfirmations.submit(sender, message) { sender ->
             val messageId = messenger.broadcastChatMessage(sender, message)
