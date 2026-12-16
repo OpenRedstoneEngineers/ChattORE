@@ -6,33 +6,45 @@ import co.aikar.commands.InvalidCommandArgument
 import co.aikar.commands.annotation.*
 import co.aikar.commands.velocity.contexts.OnlinePlayer
 import com.velocitypowered.api.command.CommandSource
+import com.velocitypowered.api.event.Subscribe
+import com.velocitypowered.api.event.connection.DisconnectEvent
+import com.velocitypowered.api.event.connection.PostLoginEvent
 import com.velocitypowered.api.proxy.Player
 import com.velocitypowered.api.proxy.ProxyServer
+import com.velocitypowered.api.scheduler.ScheduledTask
 import net.kyori.adventure.text.Component
 import net.kyori.adventure.text.Component.*
 import net.kyori.adventure.text.event.ClickEvent.runCommand
 import net.kyori.adventure.text.event.HoverEvent
 import net.kyori.adventure.text.event.HoverEvent.showText
 import org.openredstone.chattore.*
+import java.time.Duration
 import java.util.*
+import java.util.concurrent.ConcurrentHashMap
+import kotlin.collections.forEach
 import kotlin.jvm.optionals.getOrNull
 
-private val ShowGlobalChatInBubble = Setting("showGlobalChatInBubble", default = false)
 private const val BUBBLE_OWNED = "bubbleOwned"
 
 fun PluginScope.createBubbleFeature(
     messenger: Messenger,
-    database: Storage,
     chatConfirmations: ChatConfirmations,
     formatConfig: FormatConfig,
     userCache: UserCache,
-): BubbleManager {
-    val bubbleManager = BubbleManager()
+): Bubbles {
+    val bubbles = Bubbles(
+        messenger,
+        proxy,
+        plugin,
+        chatConfirmations,
+        formatConfig,
+        userCache,
+    )
     commandManager.apply {
         commandContexts.registerIssuerOnlyContext(Bubble::class.java) { ctx ->
             val sender = ctx.sender as? Player
                 ?: throw InvalidCommandArgument("This command can only be used by players!", false)
-            val bubble = bubbleManager.getBubbleByPlayer(sender)
+            val bubble = bubbles.getBubbleByPlayer(sender)
                 ?: throw InvalidCommandArgument("You are not in a bubble!", false)
             if (ctx.hasFlag(BUBBLE_OWNED) && bubble.owner != sender.uniqueId) {
                 val ownerName = proxy.playerOrNull(bubble.owner)?.username ?: bubble.owner.toString()
@@ -57,31 +69,37 @@ fun PluginScope.createBubbleFeature(
         }
         commandCompletions.setDefaultCompletion("players", Array<Player>::class.java)
     }
-    registerCommands(
-        BubbleCommand(
-            messenger,
-            proxy,
-            database,
-            bubbleManager,
-            chatConfirmations,
-            formatConfig,
-            userCache,
-        ),
-    )
-    return bubbleManager
+    registerCommands(bubbles)
+    registerListeners(bubbles)
+    return bubbles
 }
 
 @CommandAlias("bubble|bb")
 @CommandPermission("chattore.bubble")
-private class BubbleCommand(
+class Bubbles(
     private val messenger: Messenger,
     private val proxy: ProxyServer,
-    private val database: Storage,
-    private val bubbleManager: BubbleManager,
+    private val plugin: Any,
     private val chatConfirmations: ChatConfirmations,
     private val formatConfig: FormatConfig,
     private val userCache: UserCache,
 ) : BaseCommand() {
+
+    private val bubbleLeaveJobs = ConcurrentHashMap<UUID, ScheduledTask>()
+
+    @Subscribe
+    fun joinEvent(event: PostLoginEvent) {
+        bubbleLeaveJobs.remove(event.player.uniqueId)?.cancel()
+    }
+
+    @Subscribe
+    fun leaveEvent(event: DisconnectEvent) {
+        val bubble = getBubbleByPlayer(event.player) ?: return
+        bubbleLeaveJobs[event.player.uniqueId] = proxy.scheduler.buildTask(plugin) { ->
+            removePlayer(event.player)
+            bubble.broadcastInfo("Player ${event.player.username} has been removed.")
+        }.delay(Duration.ofMinutes(5)).schedule()
+    }
 
     @CatchUnknown
     @HelpCommand
@@ -96,12 +114,14 @@ private class BubbleCommand(
     @Description("Create (\"blow\") a bubble and invite players")
     @CommandCompletion("@players")
     fun create(sender: Player, @ConsumesRest players: Array<Player>) {
-        if (bubbleManager.getBubbleByPlayer(sender) != null)
+        if (getBubbleByPlayer(sender) != null)
             throw ChattoreException("You are already in a bubble!")
-        val bubble = bubbleManager.createBubble(sender.uniqueId)
-        addExcluded(sender.uniqueId)
+        val targets = players.filter { it.uniqueId != sender.uniqueId }
+        if (targets.isEmpty())
+            throw ChattoreException("Cannot create an empty bubble!")
+        val bubble = createBubble(sender.uniqueId)
         sender.sendInfo("Bubble created.")
-        sendInvites(sender, bubble, players)
+        sendInvites(sender, bubble, targets)
     }
 
     @Subcommand("invite")
@@ -112,10 +132,10 @@ private class BubbleCommand(
             throw ChattoreException("Your bubble is public, anyone can join without invitation.")
         if (targets.isEmpty())
             throw ChattoreException("Please specify one or more players to invite.")
-        sendInvites(sender, bubble, targets)
+        sendInvites(sender, bubble, targets.toList())
     }
 
-    private fun sendInvites(sender: Player, bubble: Bubble, targets: Array<Player>) {
+    private fun sendInvites(sender: Player, bubble: Bubble, targets: List<Player>) {
         for (player in targets) {
             try {
                 doInvite(sender, bubble, player)
@@ -148,11 +168,11 @@ private class BubbleCommand(
     @Subcommand("join")
     @Description("Join a player's bubble")
     fun join(sender: Player, target: OnlinePlayer) {
-        if (bubbleManager.getBubbleByPlayer(sender) != null)
+        if (getBubbleByPlayer(sender) != null)
             throw ChattoreException("You are already in a bubble!")
 
         val player = target.player
-        val bubble = bubbleManager.getBubbleByPlayer(player)
+        val bubble = getBubbleByPlayer(player)
             ?: throw ChattoreException("${player.username} is not in a bubble!")
 
         if (bubble.isPrivate && sender.uniqueId !in bubble.invitedPlayers && !sender.hasBubblePrivilege)
@@ -160,7 +180,6 @@ private class BubbleCommand(
 
         bubble.invitedPlayers.remove(sender.uniqueId)
         bubble.players.add(sender.uniqueId)
-        addExcluded(sender.uniqueId)
         bubble.sendInfos(
             sender,
             "You joined ${player.username}'s bubble.",
@@ -171,19 +190,9 @@ private class BubbleCommand(
     @Subcommand("leave")
     @Description("Leave your current bubble")
     fun leave(sender: Player, bubble: Bubble) {
-        bubble.players.remove(sender.uniqueId)
-        messenger.excludedFromGlobalChat.remove(sender.uniqueId)
+        removePlayer(sender)
         sender.sendInfo("You left the bubble.")
-        if (bubble.players.isEmpty()) {
-            bubbleManager.removeBubble(bubble)
-            return
-        }
         bubble.broadcastInfo("${sender.username} left the bubble.")
-        if (bubble.owner == sender.uniqueId) {
-            val newOwner = bubble.players.first()
-            bubble.owner = newOwner
-            proxy.playerOrNull(newOwner)?.sendInfo("You are now the owner of the bubble.")
-        }
     }
 
     @Subcommand("delete|pop")
@@ -195,7 +204,7 @@ private class BubbleCommand(
             "${sender.username} popped the bubble.",
         )
         messenger.excludedFromGlobalChat.removeAll(bubble.players)
-        bubbleManager.removeBubble(bubble)
+        removeBubble(bubble)
     }
 
     @Subcommand("kick")
@@ -204,9 +213,7 @@ private class BubbleCommand(
         val player = target.player
         if (player.uniqueId == sender.uniqueId)
             throw ChattoreException("You cannot kick yourself!")
-
-        bubble.players.remove(player.uniqueId)
-        messenger.excludedFromGlobalChat.remove(player.uniqueId)
+        removePlayer(player)
         player.sendInfo("You were kicked out of the bubble.")
         bubble.sendInfos(
             sender,
@@ -235,7 +242,7 @@ private class BubbleCommand(
     @Subcommand("list")
     @Description("List all bubbles")
     fun list(sender: Player) {
-        val bubbles = bubbleManager.bubbles.filter { sender.canSee(it) }
+        val bubbles = bubbles.filter { sender.canSee(it) }
         if (bubbles.isEmpty()) {
             sender.sendInfo("There are currently no bubbles.")
             return
@@ -262,26 +269,25 @@ private class BubbleCommand(
     @Description("Burst (delete) someone's bubble")
     fun burst(sender: Player, target: OnlinePlayer) {
         val player = target.player
-        val bubble = bubbleManager.getBubbleByPlayer(player)
+        val bubble = getBubbleByPlayer(player)
             ?: throw ChattoreException("${player.username} is not in a bubble!")
         bubble.broadcastInfo("The bubble was burst by ${sender.username}.")
         messenger.excludedFromGlobalChat.removeAll(bubble.players)
-        bubbleManager.removeBubble(bubble)
+        removeBubble(bubble)
         sender.sendInfo("You burst ${player.username}'s bubble.")
     }
 
     @Subcommand("showglobalchat|sgc")
-    @Description("Control the visibility of global chat when in a bubble")
-    fun showGlobalChat(sender: Player, showGlobalChat: Boolean) {
-        database.setSetting(ShowGlobalChatInBubble, sender.uniqueId, showGlobalChat)
+    @Description("Control the visibility of global chat when in bubbles")
+    fun showGlobalChat(sender: Player, bubble: Bubble, showGlobalChat: Boolean) {
         if (showGlobalChat) {
             messenger.excludedFromGlobalChat.remove(sender.uniqueId)
-        } else if (bubbleManager.getBubbleByPlayer(sender) != null) {
+        } else {
             messenger.excludedFromGlobalChat.add(sender.uniqueId)
         }
         sender.sendInfo(
-            if (showGlobalChat) "You will now see global chat in bubbles."
-            else "You will no longer see global chat in bubbles.",
+            if (showGlobalChat) "You will now see global chat in this bubble."
+            else "You will no longer see global chat in this bubble",
         )
     }
 
@@ -314,12 +320,30 @@ private class BubbleCommand(
             proxy.playerOrNull(uuid)?.sendInfo(message)
         }
     }
+    val bubbles: List<Bubble>
+        field = mutableListOf()
 
-    private fun addExcluded(uuid: UUID) {
-        if (!database.getSetting(ShowGlobalChatInBubble, uuid)) {
-            messenger.excludedFromGlobalChat.add(uuid)
+    fun createBubble(player: UUID): Bubble =
+        Bubble(player, mutableSetOf(player), mutableSetOf(), isPrivate = true).also(bubbles::add)
+
+    fun removeBubble(bubble: Bubble) {
+        bubbles.remove(bubble)
+    }
+
+    fun removePlayer(player: Player) {
+        val bubble = getBubbleByPlayer(player) ?: return
+        bubble.players.remove(player.uniqueId)
+        messenger.excludedFromGlobalChat.remove(player.uniqueId)
+        if (bubble.players.isEmpty()) {
+            removeBubble(bubble)
+        } else {
+            val newOwner = bubble.players.first()
+            bubble.owner = newOwner
+            proxy.playerOrNull(newOwner)?.sendInfo("You are now the owner of the bubble.")
         }
     }
+
+    fun getBubbleByPlayer(player: Player): Bubble? = bubbles.firstOrNull { player.uniqueId in it.players }
 }
 
 class Bubble(
@@ -340,18 +364,4 @@ class Bubble(
             .clickEvent(runCommand("/bubble join $ownerName"))
             .hoverEvent(showText(text("Click to join bubble")))
     }
-}
-
-class BubbleManager {
-    val bubbles: List<Bubble>
-        field = mutableListOf()
-
-    fun createBubble(player: UUID): Bubble =
-        Bubble(player, mutableSetOf(player), mutableSetOf(), isPrivate = true).also(bubbles::add)
-
-    fun removeBubble(bubble: Bubble) {
-        bubbles.remove(bubble)
-    }
-
-    fun getBubbleByPlayer(player: Player): Bubble? = bubbles.firstOrNull { player.uniqueId in it.players }
 }
