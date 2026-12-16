@@ -21,7 +21,6 @@ import org.openredstone.chattore.*
 import java.time.Duration
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.collections.forEach
 import kotlin.jvm.optionals.getOrNull
 
 private const val BUBBLE_OWNED = "bubbleOwned"
@@ -320,17 +319,17 @@ class Bubbles(
             proxy.playerOrNull(uuid)?.sendInfo(message)
         }
     }
-    val bubbles: List<Bubble>
-        field = mutableListOf()
 
-    fun createBubble(player: UUID): Bubble =
+    private val bubbles = mutableListOf<Bubble>()
+
+    private fun createBubble(player: UUID): Bubble =
         Bubble(player, mutableSetOf(player), mutableSetOf(), isPrivate = true).also(bubbles::add)
 
-    fun removeBubble(bubble: Bubble) {
+    private fun removeBubble(bubble: Bubble) {
         bubbles.remove(bubble)
     }
 
-    fun removePlayer(player: Player) {
+    private fun removePlayer(player: Player) {
         val bubble = getBubbleByPlayer(player) ?: return
         bubble.players.remove(player.uniqueId)
         messenger.excludedFromGlobalChat.remove(player.uniqueId)
