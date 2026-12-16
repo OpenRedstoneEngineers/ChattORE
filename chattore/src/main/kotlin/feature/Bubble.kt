@@ -278,7 +278,7 @@ class Bubbles(
     }
 
     @Subcommand("showglobalchat|sgc")
-    @Description("Control the visibility of global chat when in this bubble")
+    @Description("Control the visibility of global chat when in bubbles")
     fun showGlobalChat(sender: Player, bubble: Bubble, showGlobalChat: Boolean) {
         if (showGlobalChat) {
             messenger.excludedFromGlobalChat.remove(sender.uniqueId)
@@ -286,8 +286,8 @@ class Bubbles(
             messenger.excludedFromGlobalChat.add(sender.uniqueId)
         }
         sender.sendInfo(
-            if (showGlobalChat) "You will now see global chat this bubble."
-            else "You will no longer see global chat this bubble",
+            if (showGlobalChat) "You will now see global chat in this bubble."
+            else "You will no longer see global chat in this bubble",
         )
     }
 
