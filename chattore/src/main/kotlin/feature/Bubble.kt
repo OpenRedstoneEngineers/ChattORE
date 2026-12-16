@@ -286,8 +286,8 @@ class Bubbles(
             messenger.excludedFromGlobalChat.add(sender.uniqueId)
         }
         sender.sendInfo(
-            if (showGlobalChat) "You will now see global chat in bubbles."
-            else "You will no longer see global chat in bubbles.",
+            if (showGlobalChat) "You will now see global chat this bubble."
+            else "You will no longer see global chat this bubble",
         )
     }
 
