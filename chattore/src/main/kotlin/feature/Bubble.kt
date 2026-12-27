@@ -21,7 +21,6 @@ import org.openredstone.chattore.*
 import java.time.Duration
 import java.util.*
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.collections.forEach
 import kotlin.jvm.optionals.getOrNull
 
 private const val BUBBLE_OWNED = "bubbleOwned"
@@ -96,8 +95,12 @@ class Bubbles(
     fun leaveEvent(event: DisconnectEvent) {
         val bubble = getBubbleByPlayer(event.player) ?: return
         bubbleLeaveJobs[event.player.uniqueId] = proxy.scheduler.buildTask(plugin) { ->
-            removePlayer(event.player)
-            bubble.broadcastInfo("Player ${event.player.username} has been removed.")
+            // NOTE: consider what happens if bubble is burst while player is offline.
+            // removePlayer and what it calls are all idempotent, so it shouldn't matter
+            bubble.removePlayer(event.player.uniqueId)
+            bubble.broadcastInfo(
+                "Player ${event.player.username} has been removed from the bubble for being offline too long.",
+            )
         }.delay(Duration.ofMinutes(5)).schedule()
     }
 
@@ -190,7 +193,7 @@ class Bubbles(
     @Subcommand("leave")
     @Description("Leave your current bubble")
     fun leave(sender: Player, bubble: Bubble) {
-        removePlayer(sender)
+        bubble.removePlayer(sender.uniqueId)
         sender.sendInfo("You left the bubble.")
         bubble.broadcastInfo("${sender.username} left the bubble.")
     }
@@ -203,8 +206,7 @@ class Bubbles(
             "You popped the bubble.",
             "${sender.username} popped the bubble.",
         )
-        messenger.excludedFromGlobalChat.removeAll(bubble.players)
-        removeBubble(bubble)
+        bubble.burst()
     }
 
     @Subcommand("kick")
@@ -213,7 +215,7 @@ class Bubbles(
         val player = target.player
         if (player.uniqueId == sender.uniqueId)
             throw ChattoreException("You cannot kick yourself!")
-        removePlayer(player)
+        bubble.removePlayer(player.uniqueId)
         player.sendInfo("You were kicked out of the bubble.")
         bubble.sendInfos(
             sender,
@@ -272,14 +274,13 @@ class Bubbles(
         val bubble = getBubbleByPlayer(player)
             ?: throw ChattoreException("${player.username} is not in a bubble!")
         bubble.broadcastInfo("The bubble was burst by ${sender.username}.")
-        messenger.excludedFromGlobalChat.removeAll(bubble.players)
-        removeBubble(bubble)
+        bubble.burst()
         sender.sendInfo("You burst ${player.username}'s bubble.")
     }
 
     @Subcommand("showglobalchat|sgc")
-    @Description("Control the visibility of global chat when in bubbles")
-    fun showGlobalChat(sender: Player, bubble: Bubble, showGlobalChat: Boolean) {
+    @Description("Control the visibility of global chat when in a bubble")
+    fun showGlobalChat(sender: Player, @Suppress("UNUSED_PARAMETER") bubble: Bubble, showGlobalChat: Boolean) {
         if (showGlobalChat) {
             messenger.excludedFromGlobalChat.remove(sender.uniqueId)
         } else {
@@ -320,27 +321,31 @@ class Bubbles(
             proxy.playerOrNull(uuid)?.sendInfo(message)
         }
     }
-    val bubbles: List<Bubble>
-        field = mutableListOf()
 
-    fun createBubble(player: UUID): Bubble =
+    private val bubbles = mutableListOf<Bubble>()
+
+    private fun createBubble(player: UUID): Bubble =
         Bubble(player, mutableSetOf(player), mutableSetOf(), isPrivate = true).also(bubbles::add)
 
-    fun removeBubble(bubble: Bubble) {
+    private fun removeBubble(bubble: Bubble) {
         bubbles.remove(bubble)
     }
 
-    fun removePlayer(player: Player) {
-        val bubble = getBubbleByPlayer(player) ?: return
-        bubble.players.remove(player.uniqueId)
-        messenger.excludedFromGlobalChat.remove(player.uniqueId)
-        if (bubble.players.isEmpty()) {
-            removeBubble(bubble)
-        } else {
-            val newOwner = bubble.players.first()
-            bubble.owner = newOwner
+    private fun Bubble.removePlayer(player: UUID) {
+        players.remove(player)
+        messenger.excludedFromGlobalChat.remove(player)
+        if (players.isEmpty()) {
+            removeBubble(this)
+        } else if (player == owner) {
+            val newOwner = players.first()
+            owner = newOwner
             proxy.playerOrNull(newOwner)?.sendInfo("You are now the owner of the bubble.")
         }
+    }
+
+    private fun Bubble.burst() {
+        messenger.excludedFromGlobalChat.removeAll(players)
+        removeBubble(this)
     }
 
     fun getBubbleByPlayer(player: Player): Bubble? = bubbles.firstOrNull { player.uniqueId in it.players }

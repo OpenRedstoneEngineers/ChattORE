@@ -73,7 +73,6 @@ class Messenger(
         formatReplacement("~~", "st"),
         buildEmojiReplacement(emojis),
     )
-    val excludedFromGlobalChat: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
 
     private fun formatReplacement(key: String, tag: String): TextReplacementConfig =
         TextReplacementConfig.builder()
@@ -137,6 +136,7 @@ class Messenger(
             this
         }
 
+    val excludedFromGlobalChat: MutableSet<UUID> = ConcurrentHashMap.newKeySet()
     val globalChat = proxy.all { it.uniqueId !in excludedFromGlobalChat }
 
     fun broadcastChatMessage(
